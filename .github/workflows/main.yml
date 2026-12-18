@@ -1,0 +1,76 @@
+# Taruh file ini di .github/workflows/main.yml, lalu upload stand-oil-clipper-tahap1.zip ke root repo (tanpa diekstrak).
+name: analisis-klip
+on:
+  workflow_dispatch:
+    inputs:
+      folder_url:
+        description: Link folder Google Drive (anyone with link)
+        default: https://drive.google.com/drive/folders/1i8pEA94uaM7Jd0KQLRT3pxa0BbH6cI68
+
+env:
+  PROJ: proj/stand-oil-clipper
+
+jobs:
+  list:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.l.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unzip proyek
+        run: unzip -oq ./*.zip -d proj
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - run: pip install gdown==5.2.0
+      - id: l
+        run: python $PROJ/scripts/list_folder.py "${{ inputs.folder_url }}"
+
+  analyze:
+    needs: list
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix: ${{ fromJson(needs.list.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unzip proyek
+        run: unzip -oq ./*.zip -d proj
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: whisper-small
+      - run: pip install -r $PROJ/requirements.txt
+      - name: Analisis klip
+        working-directory: ${{ env.PROJ }}
+        run: python scripts/analyze.py "${{ matrix.id }}" "${{ matrix.name }}"
+      - name: Pisahkan paket ringan (tanpa proxy)
+        working-directory: ${{ env.PROJ }}
+        run: mkdir -p light && cp -r out/* light/ && find light -name proxy.mp4 -delete
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ringan-${{ matrix.name }}
+          path: ${{ env.PROJ }}/light
+      - uses: actions/upload-artifact@v4
+        with:
+          name: proxy-${{ matrix.name }}
+          path: ${{ env.PROJ }}/out/*/proxy.mp4
+          retention-days: 7
+
+  collect:
+    needs: analyze
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ringan-*
+          path: analysis
+          merge-multiple: true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: analysis
+          path: analysis
